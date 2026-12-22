@@ -5,20 +5,16 @@ import '../services/singularity_state.dart';
 class SingularityDrawer extends StatefulWidget {
   final SingularityState state;
   final String searchQuery;
-  final ValueChanged<String> onSearchChanged;
-  final VoidCallback onSwitchToPull;
-  final VoidCallback onSwitchToHistory;
-  final VoidCallback onUpdateEngine;
+  final ValueChanged<String> onSearchSubmit;
+  final VoidCallback onOpenDownloads;
   final VoidCallback onOpenSettings;
 
   const SingularityDrawer({
     super.key,
     required this.state,
     required this.searchQuery,
-    required this.onSearchChanged,
-    required this.onSwitchToPull,
-    required this.onSwitchToHistory,
-    required this.onUpdateEngine,
+    required this.onSearchSubmit,
+    required this.onOpenDownloads,
     required this.onOpenSettings,
   });
 
@@ -32,9 +28,8 @@ class _SingularityDrawerState extends State<SingularityDrawer> {
 
   // All accordions ALWAYS start collapsed when Drawer opens (Tw1sT Standard)
   final Map<String, bool> _expanded = {
-    'workspace': false,
-    'engine': false,
-    'settings': false,
+    'library': false,
+    'system': false,
   };
 
   @override
@@ -76,13 +71,10 @@ class _SingularityDrawerState extends State<SingularityDrawer> {
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
-                      'VOID SINGULARITY',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: _kRed, fontSize: 13.5, fontWeight: FontWeight.w900, letterSpacing: 1.5),
+                      'VOID PULL',
+                      style: TextStyle(color: _kRed, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 1.7),
                     ),
                   ),
-                  const SizedBox(width: 6),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                     decoration: BoxDecoration(
@@ -90,24 +82,26 @@ class _SingularityDrawerState extends State<SingularityDrawer> {
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: _kRed.withValues(alpha: 0.55)),
                     ),
-                    child: const Text('v0.1', style: TextStyle(color: _kRed, fontSize: 10, fontWeight: FontWeight.w900)),
+                    child: const Text('v0.2', style: TextStyle(color: _kRed, fontSize: 10, fontWeight: FontWeight.w900)),
                   ),
                 ],
               ),
             ),
 
-            // Global Search Bar (Searches Download History)
+            // Global Search Bar (Searches Downloads)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
               child: TextField(
                 controller: _searchCtrl,
-                onChanged: (v) {
-                  widget.onSearchChanged(v);
-                  setState(() {});
+                textInputAction: TextInputAction.search,
+                onSubmitted: (v) {
+                  Navigator.pop(context);
+                  widget.onSearchSubmit(v);
                 },
+                onChanged: (_) => setState(() {}),
                 style: const TextStyle(color: Colors.white, fontSize: 12.5),
                 decoration: InputDecoration(
-                  hintText: 'Search download history...',
+                  hintText: 'Search downloads...',
                   hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
                   filled: true,
                   fillColor: const Color(0xFF14141F),
@@ -119,7 +113,6 @@ class _SingularityDrawerState extends State<SingularityDrawer> {
                           icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 17),
                           onPressed: () {
                             _searchCtrl.clear();
-                            widget.onSearchChanged('');
                             setState(() {});
                           },
                         )
@@ -135,32 +128,24 @@ class _SingularityDrawerState extends State<SingularityDrawer> {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 children: [
                   _accordion(
-                    keyId: 'workspace',
-                    title: 'SINGULARITY',
+                    keyId: 'library',
+                    title: 'LIBRARY',
                     children: [
-                      _item(Icons.cyclone_rounded, 'Pull Media & Queue', () => _runAndClose(widget.onSwitchToPull), count: s.queue.length),
-                      _item(Icons.history_rounded, 'Download History', () => _runAndClose(widget.onSwitchToHistory), count: s.history.length),
+                      _item(Icons.download_done_rounded, 'Downloads & History', () => _runAndClose(widget.onOpenDownloads), count: s.history.length),
                     ],
                   ),
                   _accordion(
-                    keyId: 'engine',
-                    title: 'ENGINE',
+                    keyId: 'system',
+                    title: 'SETTINGS & LOGS',
                     children: [
-                      _item(Icons.cloud_sync_rounded, 'Update yt-dlp Engine', () => _runAndClose(widget.onUpdateEngine)),
-                    ],
-                  ),
-                  _accordion(
-                    keyId: 'settings',
-                    title: 'CUSTOMIZATION & SYSTEM',
-                    children: [
-                      _item(Icons.settings_rounded, 'Settings & Permissions', () => _runAndClose(widget.onOpenSettings)),
+                      _item(Icons.settings_rounded, 'Settings, Permissions & Logs', () => _runAndClose(widget.onOpenSettings)),
                     ],
                   ),
                 ],
               ),
             ),
 
-            // Pinned Share Void Singularity Button (Tw1sT Standard)
+            // Pinned Share Void Pull Button (Tw1sT Standard)
             Container(
               decoration: BoxDecoration(
                 color: const Color(0xFF101018),
@@ -169,8 +154,8 @@ class _SingularityDrawerState extends State<SingularityDrawer> {
               child: ListTile(
                 dense: true,
                 leading: const Icon(Icons.share_rounded, color: _kRed, size: 20),
-                title: const Text('Share Void Singularity', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
-                subtitle: const Text('Send Void Singularity APK via Android Share', style: TextStyle(color: Colors.white38, fontSize: 10)),
+                title: const Text('Share Void Pull', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                subtitle: const Text('Send Void Pull APK via Android Share', style: TextStyle(color: Colors.white38, fontSize: 10)),
                 onTap: () {
                   Navigator.pop(context);
                   NativeBridge.shareAppApk();

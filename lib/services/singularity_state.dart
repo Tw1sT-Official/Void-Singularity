@@ -8,28 +8,31 @@ import 'native_bridge.dart';
 class SingularityState extends ChangeNotifier {
   SharedPreferences? _prefs;
 
-  // Engine state
+  // Engine state (auto-updated silently in background!)
   bool engineReady = false;
   bool engineUpdating = false;
-  String engineVersion = 'Initializing yt-dlp...';
+  String engineVersion = 'Initializing...';
 
   // Settings
   bool autoDetectClipboard = true;
+  bool floatingBubbleEnabled = false;
   bool defaultAudioOnly = false;
   String defaultVideoQuality = '720p';
   String defaultAudioQuality = '192kbps';
+  String downloadSubfolder = 'Void Pull'; // Saved under Downloads/Void Pull
 
-  // Active queue & persisted history
+  // Active background queue & persisted downloads history
   final List<DownloadJob> queue = [];
   List<HistoryItem> history = [];
-  bool _runningQueue = false;
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     autoDetectClipboard = _prefs?.getBool('autoDetectClipboard') ?? true;
+    floatingBubbleEnabled = _prefs?.getBool('floatingBubbleEnabled') ?? false;
     defaultAudioOnly = _prefs?.getBool('defaultAudioOnly') ?? false;
     defaultVideoQuality = _prefs?.getString('defaultVideoQuality') ?? '720p';
     defaultAudioQuality = _prefs?.getString('defaultAudioQuality') ?? '192kbps';
+    downloadSubfolder = _prefs?.getString('downloadSubfolder') ?? 'Void Pull';
 
     final rawHist = _prefs?.getString('downloadHistory');
     if (rawHist != null && rawHist.isNotEmpty) {
@@ -40,34 +43,78 @@ class SingularityState extends ChangeNotifier {
     }
 
     NativeBridge.registerCallbacks(
-      onProgress: (jobId, prog, eta, line) {
-        final idx = queue.indexWhere((j) => j.id == jobId);
-        if (idx >= 0) {
-          if (prog >= 0) queue[idx].progress = (prog / 100.0).clamp(0.0, 1.0);
-          queue[idx].etaSec = eta;
-          if (line.trim().isNotEmpty) queue[idx].statusLine = line.trim();
-          notifyListeners();
-        }
-      },
+      onTaskUpdate: _handleNativeTaskUpdate,
+      onTaskCompleted: _handleNativeTaskCompleted,
     );
 
+    await syncActiveBackgroundTasks();
+    if (floatingBubbleEnabled) {
+      NativeBridge.setFloatingBubble(true);
+    }
     notifyListeners();
-    await initEngine();
+
+    // Auto-init & silent auto-update yt-dlp on every app open!
+    await _initAndSilentAutoUpdate();
   }
 
-  Future<void> initEngine() async {
-    final res = await NativeBridge.ytdlpInit();
-    if (res['ok'] == true) {
+  Future<void> _initAndSilentAutoUpdate() async {
+    final initRes = await NativeBridge.ytdlpInit();
+    if (initRes['ok'] == true) {
       engineReady = true;
-      engineVersion = 'yt-dlp ${res['version'] ?? 'ready'}';
+      engineVersion = 'yt-dlp ${initRes['version'] ?? 'ready'}';
+      notifyListeners();
+    }
+    // Silent background auto-update
+    final upd = await NativeBridge.ytdlpUpdate();
+    if (upd['ok'] == true) {
+      engineReady = true;
+      engineVersion = 'yt-dlp ${upd['version'] ?? 'latest'}';
+      notifyListeners();
+    }
+  }
+
+  Future<void> syncActiveBackgroundTasks() async {
+    final list = await NativeBridge.getActiveTasks();
+    queue
+      ..clear()
+      ..addAll(list.map(DownloadJob.fromNativeMap));
+    notifyListeners();
+  }
+
+  void _handleNativeTaskUpdate(Map<String, dynamic> map) {
+    final updated = DownloadJob.fromNativeMap(map);
+    final idx = queue.indexWhere((j) => j.id == updated.id);
+    if (idx >= 0) {
+      queue[idx] = updated;
     } else {
-      engineReady = false;
-      engineVersion = 'Engine: ${res['error'] ?? 'Unavailable'}';
+      queue.insert(0, updated);
     }
     notifyListeners();
   }
 
-  Future<String> updateEngine() async {
+  Future<void> _handleNativeTaskCompleted(Map<String, dynamic> map) async {
+    final id = (map['jobId'] as String?) ?? '';
+    if (history.any((h) => h.id == id)) return;
+    final item = HistoryItem(
+      id: id,
+      title: (map['title'] as String?) ?? 'Media',
+      url: (map['url'] as String?) ?? '',
+      fileName: (map['fileName'] as String?) ?? 'Media.mp4',
+      localPath: (map['localPath'] as String?) ?? '',
+      downloadsPath: (map['downloadsPath'] as String?) ?? 'Downloads/$downloadSubfolder',
+      sizeBytes: (map['sizeBytes'] as num?)?.toInt() ?? 0,
+      mime: (map['mime'] as String?) ?? 'video/mp4',
+      audioOnly: (map['audioOnly'] as bool?) ?? false,
+      quality: (map['quality'] as String?) ?? 'best',
+      thumbnail: (map['thumbnail'] as String?) ?? '',
+      completedAt: DateTime.now(),
+    );
+    history.insert(0, item);
+    await _saveHistory();
+    notifyListeners();
+  }
+
+  Future<String> updateEngineManual() async {
     engineUpdating = true;
     notifyListeners();
     final res = await NativeBridge.ytdlpUpdate();
@@ -79,80 +126,73 @@ class SingularityState extends ChangeNotifier {
       return 'Engine updated (${res['status'] ?? 'DONE'})';
     }
     notifyListeners();
-    return 'Update failed: ${res['error'] ?? 'Unknown error'}';
+    return (res['error'] as String?) ?? 'Engine update failed.';
   }
 
-  void enqueueDownload({
+  Future<void> enqueueDownload({
     required String url,
-    required String title,
+    required String customName,
     required String thumbnail,
     required bool audioOnly,
     required String quality,
-  }) {
+  }) async {
+    final jobId = 'vp_${DateTime.now().microsecondsSinceEpoch}';
     final job = DownloadJob(
-      id: 'job_${DateTime.now().microsecondsSinceEpoch}',
+      id: jobId,
       url: url,
-      title: title,
+      title: customName,
       thumbnail: thumbnail,
       audioOnly: audioOnly,
       quality: quality,
     );
     queue.insert(0, job);
     notifyListeners();
-    _processQueue();
+    await NativeBridge.enqueueBgDownload(
+      jobId: jobId,
+      url: url,
+      customName: customName,
+      thumbnail: thumbnail,
+      audioOnly: audioOnly,
+      quality: quality,
+      downloadSubfolder: downloadSubfolder,
+    );
   }
 
-  Future<void> _processQueue() async {
-    if (_runningQueue) return;
-    _runningQueue = true;
-    while (true) {
-      final nextIdx = queue.lastIndexWhere((j) => j.status == JobStatus.queued);
-      if (nextIdx < 0) break;
-      final job = queue[nextIdx];
-      job.status = JobStatus.downloading;
-      job.statusLine = 'Pulling media...';
-      notifyListeners();
-
-      final res = await NativeBridge.ytdlpDownload(
-        jobId: job.id,
-        url: job.url,
-        audioOnly: job.audioOnly,
-        quality: job.quality,
-      );
-
-      if (res['ok'] == true) {
-        job.status = JobStatus.completed;
-        job.progress = 1.0;
-        job.statusLine = 'Saved to ${res['downloadsPath'] ?? 'Downloads/VoidSingularity'}';
-        final item = HistoryItem(
-          id: job.id,
-          title: job.title,
-          url: job.url,
-          fileName: (res['fileName'] as String?) ?? '${job.title}.mp4',
-          localPath: (res['localPath'] as String?) ?? '',
-          downloadsPath: (res['downloadsPath'] as String?) ?? 'Downloads/VoidSingularity',
-          sizeBytes: (res['sizeBytes'] as num?)?.toInt() ?? 0,
-          mime: (res['mime'] as String?) ?? (job.audioOnly ? 'audio/mpeg' : 'video/mp4'),
-          audioOnly: job.audioOnly,
-          quality: job.quality,
-          thumbnail: job.thumbnail,
-          completedAt: DateTime.now(),
-        );
-        history.insert(0, item);
-        await _saveHistory();
-      } else {
-        job.status = JobStatus.failed;
-        job.error = (res['error'] as String?) ?? 'Download failed';
-        job.statusLine = job.error!;
-      }
-      notifyListeners();
-    }
-    _runningQueue = false;
+  Future<void> pauseJob(String jobId) async {
+    await NativeBridge.pauseDownload(jobId);
   }
 
-  void clearFinishedJobs() {
+  Future<void> resumeJob(String jobId) async {
+    await NativeBridge.resumeDownload(jobId);
+  }
+
+  Future<void> removeJob(String jobId) async {
+    await NativeBridge.removeDownload(jobId);
+    queue.removeWhere((j) => j.id == jobId);
+    notifyListeners();
+  }
+
+  Future<void> clearFinishedJobs() async {
+    await NativeBridge.clearFinishedDownloads();
     queue.removeWhere((j) => j.status == JobStatus.completed || j.status == JobStatus.failed);
     notifyListeners();
+  }
+
+  Future<bool> renameHistoryItem(String id, String newName) async {
+    final idx = history.indexWhere((h) => h.id == id);
+    if (idx < 0 || newName.trim().isEmpty) return false;
+    final item = history[idx];
+    if (item.localPath.isNotEmpty) {
+      final res = await NativeBridge.renameLocalFile(item.localPath, newName.trim());
+      if (res['ok'] == true) {
+        item.localPath = (res['newPath'] as String?) ?? item.localPath;
+        item.fileName = (res['newFileName'] as String?) ?? item.fileName;
+      }
+    }
+    item.title = newName.trim();
+    await _saveHistory();
+    notifyListeners();
+    return true;
   }
 
   Future<void> deleteHistoryItem(String id) async {
@@ -192,6 +232,22 @@ class SingularityState extends ChangeNotifier {
   void setAutoDetectClipboard(bool v) {
     autoDetectClipboard = v;
     _prefs?.setBool('autoDetectClipboard', v);
+    notifyListeners();
+  }
+
+  Future<bool> setFloatingBubbleEnabled(bool v) async {
+    final ok = await NativeBridge.setFloatingBubble(v);
+    if (ok) {
+      floatingBubbleEnabled = v;
+      _prefs?.setBool('floatingBubbleEnabled', v);
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  void setDownloadSubfolder(String folder) {
+    downloadSubfolder = folder.trim();
+    _prefs?.setString('downloadSubfolder', downloadSubfolder);
     notifyListeners();
   }
 

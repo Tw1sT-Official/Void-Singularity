@@ -1,34 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'screens/home_screen.dart';
+import 'services/native_bridge.dart';
 import 'services/singularity_state.dart';
 import 'widgets/twist_splash_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  runApp(const VoidSingularityApp());
+  runApp(const VoidPullApp());
 }
 
-class VoidSingularityApp extends StatefulWidget {
+class VoidPullApp extends StatefulWidget {
   final bool showSplash;
-  const VoidSingularityApp({super.key, this.showSplash = true});
+  const VoidPullApp({super.key, this.showSplash = true});
 
   @override
-  State<VoidSingularityApp> createState() => _VoidSingularityAppState();
+  State<VoidPullApp> createState() => _VoidPullAppState();
 }
 
-class _VoidSingularityAppState extends State<VoidSingularityApp> {
+class _VoidPullAppState extends State<VoidPullApp> {
   final SingularityState _state = SingularityState();
 
   @override
   void initState() {
     super.initState();
     _state.init();
+    if (widget.showSplash) {
+      NativeBridge.playIntroAudio();
+    }
   }
 
   @override
   void dispose() {
+    NativeBridge.stopIntroAudio();
     _state.dispose();
     super.dispose();
   }
@@ -39,7 +44,7 @@ class _VoidSingularityAppState extends State<VoidSingularityApp> {
     final home = HomeScreen(state: _state);
 
     return MaterialApp(
-      title: 'Void Singularity',
+      title: 'Void Pull',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF0A0A10),
@@ -66,10 +71,7 @@ class _VoidSingularityAppState extends State<VoidSingularityApp> {
         ),
       ),
       home: widget.showSplash
-          ? Tw1sTSplashScreen(
-              logoAssetPath: 'assets/twist_logo.png',
-              nextScreen: home,
-            )
+          ? Tw1sTSplashScreen(logoAssetPath: 'assets/twist_logo.png', nextScreen: home)
           : home,
     );
   }

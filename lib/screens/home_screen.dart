@@ -4,6 +4,7 @@ import '../models/singularity_models.dart';
 import '../services/native_bridge.dart';
 import '../services/singularity_state.dart';
 import '../widgets/singularity_drawer.dart';
+import 'downloads_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -20,10 +21,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   static const Color _kRed = Color(0xFFFF1A2E);
 
   final TextEditingController _urlCtrl = TextEditingController();
-  int _tabIdx = 0; // 0 = Pull & Queue, 1 = History
-  String _historySearch = '';
-
-  // Smart Clipboard URL Detection + Quick-Pull FAB
   DetectedMediaUrl? _clipboardDetected;
   String? _dismissedClipboardUrl;
 
@@ -32,27 +29,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.state.addListener(_onState);
-
-    NativeBridge.registerCallbacks(
-      onSharedUrl: (sharedText) {
-        final det = UrlDetector.detect(sharedText);
-        if (det != null && mounted) {
-          _openSmartPreviewSheet(det.url, platformHint: det.platform);
-        }
-      },
-    );
-
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final initialShared = await NativeBridge.getInitialSharedText();
-      if (initialShared != null && initialShared.isNotEmpty) {
-        final det = UrlDetector.detect(initialShared);
-        if (det != null && mounted) {
-          _openSmartPreviewSheet(det.url, platformHint: det.platform);
-          return;
-        }
-      }
-      _checkClipboard();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkClipboard());
   }
 
   @override
@@ -66,6 +43,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      widget.state.syncActiveBackgroundTasks();
       _checkClipboard();
     }
   }
@@ -91,16 +69,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Future<void> _handleEngineUpdate() async {
-    final msg = await widget.state.updateEngine();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
-
   Future<void> _openSmartPreviewSheet(String rawUrl, {String? platformHint}) async {
     final url = rawUrl.trim();
     if (url.isEmpty) return;
-    _urlCtrl.text = url;
     _dismissedClipboardUrl = url;
     setState(() => _clipboardDetected = null);
 
@@ -113,6 +84,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     List<Map<String, dynamic>> videoOpts = [];
     List<Map<String, dynamic>> audioOpts = [];
 
+    final renameCtrl = TextEditingController();
     bool audioOnly = widget.state.defaultAudioOnly;
     String selectedQuality = audioOnly ? widget.state.defaultAudioQuality : widget.state.defaultVideoQuality;
     bool startedFetch = false;
@@ -135,19 +107,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   thumbnail = (res['thumbnail'] as String?) ?? '';
                   uploader = (res['uploader'] as String?) ?? '';
                   duration = (res['duration'] as num?)?.toInt() ?? 0;
-                  videoOpts = (res['videoOptions'] as List? ?? [])
-                      .map((e) => Map<String, dynamic>.from(e as Map))
-                      .toList();
-                  audioOpts = (res['audioOptions'] as List? ?? [])
-                      .map((e) => Map<String, dynamic>.from(e as Map))
-                      .toList();
+                  renameCtrl.text = title;
+                  videoOpts = (res['videoOptions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+                  audioOpts = (res['audioOptions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
                   if (!audioOnly && videoOpts.isNotEmpty) {
-                    final hasDef = videoOpts.any((o) => o['quality'] == selectedQuality);
-                    if (!hasDef) selectedQuality = (videoOpts.first['quality'] as String?) ?? 'best';
+                    if (!videoOpts.any((o) => o['quality'] == selectedQuality)) {
+                      selectedQuality = (videoOpts.first['quality'] as String?) ?? 'best';
+                    }
                   }
                 } else {
-                  fetchError = (res['error'] as String?) ?? 'Could not preview link (you can still try direct download)';
-                  title = platformHint != null ? '$platformHint Media' : 'Direct Media Link';
+                  fetchError = (res['error'] as String?) ?? 'Could not preview link (you can still pull directly).';
+                  title = platformHint != null ? '$platformHint Media' : 'Direct Media';
+                  renameCtrl.text = title;
                 }
               });
             });
@@ -155,181 +126,180 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
           final activeOpts = audioOnly ? audioOpts : videoOpts;
 
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.cyclone_rounded, color: _kRed, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          platformHint != null ? 'SMART PREVIEW • ${platformHint.toUpperCase()}' : 'SMART PREVIEW',
-                          style: const TextStyle(color: _kRed, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 1.3),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 20),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                  const Divider(color: Colors.white12),
-
-                  if (loading)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 28),
-                      child: Column(
-                        children: [
-                          CircularProgressIndicator(color: _kRed),
-                          SizedBox(height: 12),
-                          Text('Scanning event horizon for formats & sizes...', style: TextStyle(color: Colors.white60, fontSize: 12)),
-                        ],
-                      ),
-                    )
-                  else ...[
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: thumbnail.isNotEmpty
-                              ? Image.network(
-                                  thumbnail,
-                                  width: 108,
-                                  height: 68,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => _thumbPlaceholder(),
-                                )
-                              : _thumbPlaceholder(),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13.5)),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${uploader.isNotEmpty ? "$uploader • " : ""}${duration > 0 ? formatDuration(duration) : "Ready"}',
-                                style: const TextStyle(color: Colors.white54, fontSize: 11),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (fetchError != null) ...[
-                      const SizedBox(height: 8),
-                      Text(fetchError!, style: const TextStyle(color: Colors.amberAccent, fontSize: 11)),
-                    ],
-                    const SizedBox(height: 14),
-
-                    // VIDEO vs AUDIO TOGGLE
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            child: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     Row(
                       children: [
-                        Expanded(
-                          child: _formatTab(Icons.videocam_rounded, 'VIDEO (MP4)', !audioOnly, () {
-                            setM(() {
-                              audioOnly = false;
-                              selectedQuality = videoOpts.isNotEmpty
-                                  ? ((videoOpts.first['quality'] as String?) ?? 'best')
-                                  : widget.state.defaultVideoQuality;
-                            });
-                          }),
-                        ),
+                        const Icon(Icons.cyclone_rounded, color: _kRed, size: 20),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: _formatTab(Icons.music_note_rounded, 'AUDIO (MP3)', audioOnly, () {
-                            setM(() {
-                              audioOnly = true;
-                              selectedQuality = widget.state.defaultAudioQuality;
-                            });
-                          }),
+                          child: Text(
+                            platformHint != null ? 'SMART PREVIEW • ${platformHint.toUpperCase()}' : 'SMART PREVIEW',
+                            style: const TextStyle(color: _kRed, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 1.3),
+                          ),
                         ),
+                        IconButton(icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 20), onPressed: () => Navigator.pop(ctx)),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const Divider(color: Colors.white12),
 
-                    // QUALITY CHIPS
-                    const Text('SELECT QUALITY', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (activeOpts.isEmpty)
-                          for (final q in (audioOnly ? ['320kbps', '192kbps', '128kbps'] : ['best', '1080p', '720p', '480p', '360p']))
-                            ChoiceChip(
-                              label: Text(q.toUpperCase()),
-                              selected: selectedQuality == q,
-                              selectedColor: _kRed,
-                              backgroundColor: const Color(0xFF181826),
-                              onSelected: (_) => setM(() => selectedQuality = q),
-                            )
-                        else
-                          for (final o in activeOpts)
-                            ChoiceChip(
-                              label: Text(
-                                '${(o['quality'] as String? ?? 'best').toUpperCase()}${((o['sizeBytes'] as num?)?.toInt() ?? 0) > 0 ? " • ~${formatBytes((o['sizeBytes'] as num).toInt())}" : ""}',
-                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                              ),
-                              selected: selectedQuality == o['quality'],
-                              selectedColor: _kRed,
-                              backgroundColor: const Color(0xFF181826),
-                              onSelected: (_) => setM(() => selectedQuality = (o['quality'] as String?) ?? 'best'),
+                    if (loading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 28),
+                        child: Column(
+                          children: [
+                            CircularProgressIndicator(color: _kRed),
+                            SizedBox(height: 12),
+                            Text('Scanning link for formats & sizes...', style: TextStyle(color: Colors.white60, fontSize: 12)),
+                          ],
+                        ),
+                      )
+                    else ...[
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: thumbnail.isNotEmpty
+                                ? Image.network(thumbnail, width: 104, height: 64, fit: BoxFit.cover, errorBuilder: (_, _, _) => _thumbPlaceholder())
+                                : _thumbPlaceholder(),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                                const SizedBox(height: 4),
+                                Text('${uploader.isNotEmpty ? "$uploader • " : ""}${duration > 0 ? formatDuration(duration) : "Ready"}', style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                              ],
                             ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
-                    SizedBox(
-                      height: 48,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: _kRed,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                        icon: const Icon(Icons.download_rounded),
-                        label: Text(
-                          'PULL ${audioOnly ? "MP3" : "MP4"} (${selectedQuality.toUpperCase()})',
-                          style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.1),
-                        ),
-                        onPressed: () {
-                          widget.state.enqueueDownload(
-                            url: url,
-                            title: title,
-                            thumbnail: thumbnail,
-                            audioOnly: audioOnly,
-                            quality: selectedQuality,
-                          );
-                          Navigator.pop(ctx);
-                          setState(() => _tabIdx = 0);
-                        },
+                          ),
+                        ],
                       ),
-                    ),
+                      if (fetchError != null) ...[
+                        const SizedBox(height: 8),
+                        Text(fetchError!, style: const TextStyle(color: Colors.amberAccent, fontSize: 11)),
+                      ],
+                      const SizedBox(height: 12),
+
+                      // EDITABLE FILENAME BEFORE PULLING
+                      TextField(
+                        controller: renameCtrl,
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                        decoration: InputDecoration(
+                          labelText: 'Filename',
+                          labelStyle: const TextStyle(color: Colors.white54, fontSize: 11),
+                          filled: true,
+                          fillColor: const Color(0xFF181826),
+                          isDense: true,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: _kRed)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _formatTab(Icons.videocam_rounded, 'VIDEO (MP4)', !audioOnly, () {
+                              setM(() {
+                                audioOnly = false;
+                                selectedQuality = videoOpts.isNotEmpty ? ((videoOpts.first['quality'] as String?) ?? 'best') : widget.state.defaultVideoQuality;
+                              });
+                            }),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _formatTab(Icons.music_note_rounded, 'AUDIO (MP3)', audioOnly, () {
+                              setM(() {
+                                audioOnly = true;
+                                selectedQuality = widget.state.defaultAudioQuality;
+                              });
+                            }),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      const Text('SELECT QUALITY', style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (activeOpts.isEmpty)
+                            for (final q in (audioOnly ? ['320kbps', '192kbps', '128kbps'] : ['best', '1080p', '720p', '480p', '360p']))
+                              ChoiceChip(
+                                label: Text(q.toUpperCase()),
+                                selected: selectedQuality == q,
+                                selectedColor: _kRed,
+                                backgroundColor: const Color(0xFF181826),
+                                onSelected: (_) => setM(() => selectedQuality = q),
+                              )
+                          else
+                            for (final o in activeOpts)
+                              ChoiceChip(
+                                label: Text(
+                                  '${(o['quality'] as String? ?? 'best').toUpperCase()}${((o['sizeBytes'] as num?)?.toInt() ?? 0) > 0 ? " • ~${formatBytes((o['sizeBytes'] as num).toInt())}" : ""}',
+                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                                ),
+                                selected: selectedQuality == o['quality'],
+                                selectedColor: _kRed,
+                                backgroundColor: const Color(0xFF181826),
+                                onSelected: (_) => setM(() => selectedQuality = (o['quality'] as String?) ?? 'best'),
+                              ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+
+                      SizedBox(
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _kRed,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          icon: const Icon(Icons.download_rounded),
+                          label: Text('PULL ${audioOnly ? "MP3" : "MP4"} (${selectedQuality.toUpperCase()})', style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.1)),
+                          onPressed: () {
+                            final finalName = renameCtrl.text.trim().isEmpty ? title : renameCtrl.text.trim();
+                            widget.state.enqueueDownload(
+                              url: url,
+                              customName: finalName,
+                              thumbnail: thumbnail,
+                              audioOnly: audioOnly,
+                              quality: selectedQuality,
+                            );
+                            // Auto-clear URL input box immediately after starting download!
+                            _urlCtrl.clear();
+                            Navigator.pop(ctx);
+                            setState(() {});
+                          },
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           );
         },
       ),
     );
+    renameCtrl.dispose();
   }
 
   Widget _thumbPlaceholder() {
-    return Container(
-      width: 108,
-      height: 68,
-      color: const Color(0xFF1A1A28),
-      child: const Icon(Icons.cyclone_rounded, color: _kRed, size: 28),
-    );
+    return Container(width: 104, height: 64, color: const Color(0xFF1A1A28), child: const Icon(Icons.cyclone_rounded, color: _kRed, size: 28));
   }
 
   Widget _formatTab(IconData icon, String label, bool active, VoidCallback onTap) {
@@ -363,14 +333,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       drawerEdgeDragWidth: 42,
       drawer: SingularityDrawer(
         state: s,
-        searchQuery: _historySearch,
-        onSearchChanged: (q) => setState(() {
-          _historySearch = q;
-          if (q.isNotEmpty) _tabIdx = 1;
-        }),
-        onSwitchToPull: () => setState(() => _tabIdx = 0),
-        onSwitchToHistory: () => setState(() => _tabIdx = 1),
-        onUpdateEngine: _handleEngineUpdate,
+        searchQuery: '',
+        onSearchSubmit: (q) => Navigator.push(context, MaterialPageRoute(builder: (_) => DownloadsScreen(state: s, initialQuery: q))),
+        onOpenDownloads: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DownloadsScreen(state: s))),
         onOpenSettings: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SingularitySettingsScreen(state: s))),
       ),
       appBar: AppBar(
@@ -380,44 +345,100 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           children: [
             Image.asset('assets/app_icon.png', width: 26, height: 26),
             const SizedBox(width: 9),
-            const Expanded(
-              child: Text('VOID SINGULARITY', style: TextStyle(color: _kRed, fontWeight: FontWeight.w900, fontSize: 14.5, letterSpacing: 1.5), overflow: TextOverflow.ellipsis),
-            ),
+            const Text('VOID PULL', style: TextStyle(color: _kRed, fontWeight: FontWeight.w900, fontSize: 15.5, letterSpacing: 1.7)),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings_rounded, color: Colors.white70),
-            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SingularitySettingsScreen(state: s))),
-          ),
-        ],
       ),
-      body: Column(
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 92),
         children: [
-          // TOP MODE SWITCH: PULL & QUEUE | HISTORY
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-            color: const Color(0xFF0E0E17),
-            child: Row(
-              children: [
-                Expanded(child: _topTab(0, Icons.cyclone_rounded, 'PULL & QUEUE (${s.queue.length})')),
-                const SizedBox(width: 8),
-                Expanded(child: _topTab(1, Icons.history_rounded, 'HISTORY (${s.history.length})')),
-              ],
+          // CLEAN URL INPUT + PULL BUTTON
+          TextField(
+            controller: _urlCtrl,
+            style: const TextStyle(color: Colors.white, fontSize: 13),
+            decoration: InputDecoration(
+              hintText: 'Paste YouTube, TikTok, FB, IG, Reddit, or SoundCloud link...',
+              hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+              filled: true,
+              fillColor: _kSurface,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: _kRed)),
+              suffixIcon: IconButton(
+                tooltip: 'Paste from Clipboard',
+                icon: const Icon(Icons.content_paste_rounded, color: _kRed),
+                onPressed: () async {
+                  final data = await Clipboard.getData('text/plain');
+                  if (data?.text != null && data!.text!.trim().isNotEmpty) {
+                    final det = UrlDetector.detect(data.text);
+                    _urlCtrl.text = det?.url ?? data.text!.trim();
+                    setState(() {});
+                  }
+                },
+              ),
             ),
           ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 46,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _kRed,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: const Icon(Icons.cyclone_rounded),
+              label: const Text('PREVIEW & PICK QUALITY', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, letterSpacing: 1.1)),
+              onPressed: () {
+                final raw = _urlCtrl.text.trim();
+                if (raw.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Paste a media URL first!')));
+                  return;
+                }
+                final det = UrlDetector.detect(raw);
+                _openSmartPreviewSheet(det?.url ?? raw, platformHint: det?.platform);
+              },
+            ),
+          ),
+          const SizedBox(height: 20),
 
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              child: _tabIdx == 0 ? _buildPullAndQueue(s) : _buildHistoryTab(s),
-            ),
+          // ACTIVE DOWNLOAD QUEUE
+          Row(
+            children: [
+              Text('ACTIVE DOWNLOADS (${s.queue.length})', style: const TextStyle(color: Colors.white54, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+              const Spacer(),
+              if (s.queue.any((j) => j.status == JobStatus.completed || j.status == JobStatus.failed))
+                GestureDetector(
+                  onTap: s.clearFinishedJobs,
+                  child: const Text('CLEAR FINISHED', style: TextStyle(color: _kRed, fontSize: 10, fontWeight: FontWeight.bold)),
+                ),
+            ],
           ),
+          const SizedBox(height: 10),
+
+          if (s.queue.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 38, horizontal: 18),
+              decoration: BoxDecoration(color: _kSurface, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white10)),
+              child: const Column(
+                children: [
+                  Icon(Icons.cyclone_rounded, color: Colors.white24, size: 42),
+                  SizedBox(height: 10),
+                  Text('Ready to Pull', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 14)),
+                  SizedBox(height: 4),
+                  Text(
+                    'Paste a link above, tap Share → Void Pull from any app, or enable the Floating Quick-Pull Bubble in Settings.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white38, fontSize: 11.5, height: 1.4),
+                  ),
+                ],
+              ),
+            )
+          else
+            for (final job in s.queue) _cleanQueueCard(job, s),
         ],
       ),
 
-      // SMART CLIPBOARD QUICK-PULL FAB!
+      // IN-APP QUICK-PULL FAB WHEN CLIPBOARD HAS SUPPORTED LINK
       floatingActionButton: _clipboardDetected != null
           ? Row(
               mainAxisSize: MainAxisSize.min,
@@ -427,14 +448,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   backgroundColor: _kRed,
                   foregroundColor: Colors.white,
                   icon: const Icon(Icons.cyclone_rounded),
-                  label: Text(
-                    'PULL ${_clipboardDetected!.platform.toUpperCase()} LINK',
-                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11.5, letterSpacing: 0.9),
-                  ),
-                  onPressed: () => _openSmartPreviewSheet(
-                    _clipboardDetected!.url,
-                    platformHint: _clipboardDetected!.platform,
-                  ),
+                  label: Text('PULL ${_clipboardDetected!.platform.toUpperCase()} LINK', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11.5, letterSpacing: 0.9)),
+                  onPressed: () => _openSmartPreviewSheet(_clipboardDetected!.url, platformHint: _clipboardDetected!.platform),
                 ),
                 const SizedBox(width: 6),
                 FloatingActionButton.small(
@@ -453,170 +468,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _topTab(int idx, IconData icon, String label) {
-    final active = _tabIdx == idx;
-    return GestureDetector(
-      onTap: () => setState(() => _tabIdx = idx),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(vertical: 9),
-        decoration: BoxDecoration(
-          color: active ? _kRed.withValues(alpha: 0.2) : const Color(0xFF141420),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: active ? _kRed : Colors.white10),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: active ? _kRed : Colors.white54, size: 16),
-            const SizedBox(width: 6),
-            Text(label, style: TextStyle(color: active ? Colors.white : Colors.white60, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.8)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPullAndQueue(SingularityState s) {
-    return ListView(
-      key: const ValueKey('tab_pull'),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 90),
-      children: [
-        // ENGINE STATUS BANNER
-        Container(
-          padding: const EdgeInsets.all(13),
-          decoration: BoxDecoration(
-            color: _kSurface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: _kRed.withValues(alpha: 0.45)),
-          ),
-          child: Row(
-            children: [
-              Icon(s.engineReady ? Icons.bolt_rounded : Icons.hourglass_top_rounded, color: s.engineReady ? const Color(0xFF22C55E) : _kRed),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('SINGULARITY ENGINE', style: TextStyle(color: Colors.white54, fontSize: 9.5, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
-                    Text(s.engineVersion, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                  ],
-                ),
-              ),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: _kRed,
-                  side: BorderSide(color: _kRed.withValues(alpha: 0.65)),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                ),
-                onPressed: s.engineUpdating ? null : _handleEngineUpdate,
-                child: s.engineUpdating
-                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(color: _kRed, strokeWidth: 2))
-                    : const Text('UPDATE', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900)),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // URL INPUT CARD
-        TextField(
-          controller: _urlCtrl,
-          style: const TextStyle(color: Colors.white, fontSize: 13),
-          decoration: InputDecoration(
-            hintText: 'Paste YouTube, TikTok, FB, IG, Reddit, or SoundCloud link...',
-            hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
-            filled: true,
-            fillColor: _kSurface,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: _kRed)),
-            suffixIcon: IconButton(
-              tooltip: 'Paste from Clipboard',
-              icon: const Icon(Icons.content_paste_rounded, color: _kRed),
-              onPressed: () async {
-                final data = await Clipboard.getData('text/plain');
-                if (data?.text != null && data!.text!.trim().isNotEmpty) {
-                  final det = UrlDetector.detect(data.text);
-                  _urlCtrl.text = det?.url ?? data.text!.trim();
-                  setState(() {});
-                }
-              },
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-
-        SizedBox(
-          height: 46,
-          child: ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _kRed,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            icon: const Icon(Icons.cyclone_rounded),
-            label: const Text('PREVIEW & PICK QUALITY', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, letterSpacing: 1.1)),
-            onPressed: () {
-              final raw = _urlCtrl.text.trim();
-              if (raw.isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Paste a media URL first!')));
-                return;
-              }
-              final det = UrlDetector.detect(raw);
-              _openSmartPreviewSheet(det?.url ?? raw, platformHint: det?.platform);
-            },
-          ),
-        ),
-        const SizedBox(height: 18),
-
-        // ACTIVE QUEUE
-        Row(
-          children: [
-            Text('DOWNLOAD QUEUE (${s.queue.length})', style: const TextStyle(color: Colors.white54, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
-            const Spacer(),
-            if (s.queue.any((j) => j.status == JobStatus.completed || j.status == JobStatus.failed))
-              GestureDetector(
-                onTap: s.clearFinishedJobs,
-                child: const Text('CLEAR FINISHED', style: TextStyle(color: _kRed, fontSize: 10, fontWeight: FontWeight.bold)),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-
-        if (s.queue.isEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 18),
-            decoration: BoxDecoration(
-              color: _kSurface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white10),
-            ),
-            child: const Column(
-              children: [
-                Icon(Icons.cyclone_rounded, color: Colors.white24, size: 42),
-                SizedBox(height: 10),
-                Text('Singularity Idle', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 14)),
-                SizedBox(height: 4),
-                Text(
-                  'Copy any supported video link for the Quick-Pull FAB, or tap Share → Void Singularity from YouTube, TikTok, Facebook, or Chrome.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white38, fontSize: 11.5, height: 1.4),
-                ),
-              ],
-            ),
-          )
-        else
-          for (final job in s.queue) _queueCard(job),
-      ],
-    );
-  }
-
-  Widget _queueCard(DownloadJob job) {
-    final color = job.status == JobStatus.completed
+  /// Ultra-clean download card: ONLY Filename, %, MB downloaded / Total MB, and Pause/Resume.
+  /// Shows human-readable error text ONLY if failed!
+  Widget _cleanQueueCard(DownloadJob job, SingularityState s) {
+    final isDone = job.status == JobStatus.completed;
+    final isPaused = job.status == JobStatus.paused;
+    final isFailed = job.status == JobStatus.failed;
+    final color = isDone
         ? const Color(0xFF22C55E)
-        : job.status == JobStatus.failed
+        : isFailed
             ? Colors.amberAccent
-            : _kRed;
+            : isPaused
+                ? Colors.cyanAccent
+                : _kRed;
+
+    final pct = (job.progress * 100).round();
+    final mbText = job.totalMb > 0
+        ? '${job.downloadedMb.toStringAsFixed(1)} MB / ${job.totalMb.toStringAsFixed(1)} MB'
+        : (isDone ? 'Complete' : (isPaused ? 'Paused' : 'Connecting...'));
+
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
@@ -632,101 +502,58 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             children: [
               Icon(job.audioOnly ? Icons.music_note_rounded : Icons.videocam_rounded, color: color, size: 18),
               const SizedBox(width: 8),
-              Expanded(child: Text(job.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13))),
-              Text(job.quality.toUpperCase(), style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w900)),
+              Expanded(
+                child: Text(job.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+              ),
+              if (job.status == JobStatus.downloading)
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  tooltip: 'Pause',
+                  icon: const Icon(Icons.pause_circle_outline_rounded, color: Colors.white70, size: 22),
+                  onPressed: () => s.pauseJob(job.id),
+                )
+              else if (isPaused || isFailed)
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                  tooltip: isPaused ? 'Resume' : 'Retry',
+                  icon: Icon(isPaused ? Icons.play_circle_outline_rounded : Icons.refresh_rounded, color: color, size: 22),
+                  onPressed: () => s.resumeJob(job.id),
+                ),
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                tooltip: 'Remove',
+                icon: const Icon(Icons.close_rounded, color: Colors.white38, size: 18),
+                onPressed: () => s.removeJob(job.id),
+              ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
-              value: job.status == JobStatus.downloading && job.progress == 0 ? null : job.progress,
+              value: (job.status == JobStatus.downloading && job.progress == 0) ? null : job.progress,
               minHeight: 5,
               color: color,
               backgroundColor: Colors.white10,
             ),
           ),
           const SizedBox(height: 6),
-          Text(job.statusLine, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 10.5)),
+          Row(
+            children: [
+              Text(mbText, style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text('$pct%', style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w900)),
+            ],
+          ),
+          if (isFailed && job.error != null) ...[
+            const SizedBox(height: 6),
+            Text(job.error!, style: const TextStyle(color: Colors.amberAccent, fontSize: 11.5, fontWeight: FontWeight.w600)),
+          ],
         ],
       ),
-    );
-  }
-
-  Widget _buildHistoryTab(SingularityState s) {
-    final items = s.history.where((h) {
-      if (_historySearch.trim().isEmpty) return true;
-      final q = _historySearch.trim().toLowerCase();
-      return h.title.toLowerCase().contains(q) || h.fileName.toLowerCase().contains(q);
-    }).toList();
-
-    return ListView(
-      key: const ValueKey('tab_hist'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 90),
-      children: [
-        if (items.isNotEmpty)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () async {
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    backgroundColor: _kSurface,
-                    title: const Text('Clear History?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                    content: const Text('Remove all items from Void Singularity history?', style: TextStyle(color: Colors.white70)),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
-                      ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: _kRed, foregroundColor: Colors.white), onPressed: () => Navigator.pop(ctx, true), child: const Text('CLEAR')),
-                    ],
-                  ),
-                );
-                if (ok == true) await s.clearAllHistory();
-              },
-              child: const Text('CLEAR ALL', style: TextStyle(color: _kRed, fontSize: 11, fontWeight: FontWeight.bold)),
-            ),
-          ),
-        if (items.isEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 42),
-            decoration: BoxDecoration(color: _kSurface, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white10)),
-            child: const Column(
-              children: [
-                Icon(Icons.history_rounded, color: Colors.white24, size: 40),
-                SizedBox(height: 8),
-                Text('No downloads yet', style: TextStyle(color: Colors.white60, fontWeight: FontWeight.bold)),
-              ],
-            ),
-          )
-        else
-          for (final h in items)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              decoration: BoxDecoration(color: _kSurface, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.white10)),
-              child: ListTile(
-                dense: true,
-                leading: Icon(h.audioOnly ? Icons.music_note_rounded : Icons.movie_rounded, color: _kRed),
-                title: Text(h.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
-                subtitle: Text('${h.quality.toUpperCase()} • ${formatBytes(h.sizeBytes)} • ${h.downloadsPath}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 10.5)),
-                onTap: () => NativeBridge.openFile(h.localPath, h.mime),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: 'Share',
-                      icon: const Icon(Icons.share_rounded, color: Colors.white70, size: 18),
-                      onPressed: () => NativeBridge.shareFile(h.localPath, h.mime),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete',
-                      icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
-                      onPressed: () => s.deleteHistoryItem(h.id),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-      ],
     );
   }
 }

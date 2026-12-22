@@ -1,4 +1,4 @@
-enum JobStatus { queued, downloading, completed, failed }
+enum JobStatus { queued, downloading, paused, completed, failed }
 
 class DownloadJob {
   final String id;
@@ -9,8 +9,8 @@ class DownloadJob {
   final String quality;
   JobStatus status;
   double progress; // 0.0 .. 1.0
-  int etaSec;
-  String statusLine;
+  double downloadedMb;
+  double totalMb;
   String? error;
 
   DownloadJob({
@@ -22,18 +22,37 @@ class DownloadJob {
     required this.quality,
     this.status = JobStatus.queued,
     this.progress = 0.0,
-    this.etaSec = 0,
-    this.statusLine = 'Queued...',
+    this.downloadedMb = 0.0,
+    this.totalMb = 0.0,
     this.error,
   });
+
+  factory DownloadJob.fromNativeMap(Map<String, dynamic> m) {
+    final stStr = (m['status'] as String?) ?? 'queued';
+    final st = JobStatus.values.firstWhere((s) => s.name == stStr, orElse: () => JobStatus.queued);
+    final errStr = (m['errorText'] as String?) ?? '';
+    return DownloadJob(
+      id: (m['jobId'] as String?) ?? '',
+      url: (m['url'] as String?) ?? '',
+      title: (m['title'] as String?) ?? 'Media',
+      thumbnail: (m['thumbnail'] as String?) ?? '',
+      audioOnly: (m['audioOnly'] as bool?) ?? false,
+      quality: (m['quality'] as String?) ?? 'best',
+      status: st,
+      progress: ((m['progress'] as num?) ?? 0.0).toDouble().clamp(0.0, 1.0),
+      downloadedMb: ((m['downloadedMb'] as num?) ?? 0.0).toDouble(),
+      totalMb: ((m['totalMb'] as num?) ?? 0.0).toDouble(),
+      error: errStr.isNotEmpty ? errStr : null,
+    );
+  }
 }
 
 class HistoryItem {
   final String id;
-  final String title;
+  String title;
   final String url;
-  final String fileName;
-  final String localPath;
+  String fileName;
+  String localPath;
   final String downloadsPath;
   final int sizeBytes;
   final String mime;
@@ -78,7 +97,7 @@ class HistoryItem {
         url: (j['url'] as String?) ?? '',
         fileName: (j['fileName'] as String?) ?? '',
         localPath: (j['localPath'] as String?) ?? '',
-        downloadsPath: (j['downloadsPath'] as String?) ?? '',
+        downloadsPath: (j['downloadsPath'] as String?) ?? 'Downloads/Void Pull',
         sizeBytes: (j['sizeBytes'] as num?)?.toInt() ?? 0,
         mime: (j['mime'] as String?) ?? 'video/mp4',
         audioOnly: (j['audioOnly'] as bool?) ?? false,
@@ -127,7 +146,6 @@ class UrlDetector {
     'streamable.com': 'Streamable',
   };
 
-  /// Extracts the first supported video/media URL from clipboard or shared text.
   static DetectedMediaUrl? detect(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
     final match = _urlRegex.firstMatch(raw);
@@ -158,8 +176,6 @@ String formatDuration(int seconds) {
   final h = seconds ~/ 3600;
   final m = (seconds % 3600) ~/ 60;
   final s = seconds % 60;
-  if (h > 0) {
-    return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-  }
+  if (h > 0) return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   return '$m:${s.toString().padLeft(2, '0')}';
 }
