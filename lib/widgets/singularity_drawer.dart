@@ -82,7 +82,7 @@ class _SingularityDrawerState extends State<SingularityDrawer> {
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: _kRed.withValues(alpha: 0.55)),
                     ),
-                    child: const Text('v0.2', style: TextStyle(color: _kRed, fontSize: 10, fontWeight: FontWeight.w900)),
+                    child: const Text('v0.3', style: TextStyle(color: _kRed, fontSize: 10, fontWeight: FontWeight.w900)),
                   ),
                 ],
               ),

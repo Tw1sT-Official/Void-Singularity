@@ -16,6 +16,8 @@ class Tw1sTSplashScreen extends StatefulWidget {
   final Widget nextScreen;
   final Duration duration;
   final bool allowTapSkip;
+  final VoidCallback? onStartAudio;
+  final VoidCallback? onStopAudio;
 
   const Tw1sTSplashScreen({
     super.key,
@@ -23,6 +25,8 @@ class Tw1sTSplashScreen extends StatefulWidget {
     required this.nextScreen,
     this.duration = const Duration(milliseconds: 3600),
     this.allowTapSkip = true,
+    this.onStartAudio,
+    this.onStopAudio,
   });
 
   @override
@@ -38,6 +42,7 @@ class _Tw1sTSplashScreenState extends State<Tw1sTSplashScreen>
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    widget.onStartAudio?.call();
     _controller = AnimationController(vsync: this, duration: widget.duration)
       ..addStatusListener((status) {
         if (status == AnimationStatus.completed) {
@@ -50,11 +55,12 @@ class _Tw1sTSplashScreenState extends State<Tw1sTSplashScreen>
   void _goNext() {
     if (_navigated || !mounted) return;
     _navigated = true;
+    widget.onStopAudio?.call();
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 420),
-        pageBuilder: (_, __, ___) => widget.nextScreen,
-        transitionsBuilder: (_, anim, __, child) =>
+        pageBuilder: (_, _, _) => widget.nextScreen,
+        transitionsBuilder: (_, anim, _, child) =>
             FadeTransition(opacity: anim, child: child),
       ),
     );
@@ -257,19 +263,7 @@ class _Tw1sTIndustrialPainter extends CustomPainter {
     final br = Offset(lx + logoSize * 0.9265, ly + logoSize * 0.7217);
     final triMidY = (top.dy + bl.dy) * 0.52;
 
-    // Subtle engineering grid
-    final gridPaint = Paint()
-      ..color = const Color(0x0AFFFFFF)
-      ..strokeWidth = 1;
-    final step = math.max(28.0, math.min(w, h) / 14);
-    for (double x = cx % step; x < w; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, h), gridPaint);
-    }
-    for (double y = cy % step; y < h; y += step) {
-      canvas.drawLine(Offset(0, y), Offset(w, y), gridPaint);
-    }
-
-    // Corner brackets
+    // Corner brackets (plain pure black background — no grid lines)
     final pad = 14.0;
     final arm = 18.0;
     final bracketPaint = Paint()

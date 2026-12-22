@@ -1,7 +1,7 @@
 name: void_singularity
 description: "Void Pull - Cosmic Background Media Downloader by Tw1sT."
 publish_to: 'none'
-version: 0.2.0+2
+version: 0.3.0+3
 
 environment:
   sdk: ^3.13.7

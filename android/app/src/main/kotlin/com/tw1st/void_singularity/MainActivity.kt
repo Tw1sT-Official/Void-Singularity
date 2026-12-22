@@ -205,7 +205,7 @@ class MainActivity : FlutterActivity() {
                     ioScope.launch {
                         try {
                             val src = File(applicationInfo.sourceDir)
-                            val out = File(cacheDir, "VoidPull_v0.2.apk")
+                            val out = File(cacheDir, "VoidPull_v0.3.apk")
                             src.copyTo(out, overwrite = true)
                             withContext(Dispatchers.Main) {
                                 shareFileUri(out, "application/vnd.android.package-archive", "Share Void Pull APK")

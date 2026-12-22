@@ -17,22 +17,26 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Transparent floating Quick-Pull Preview Activity!
- * Pops right over YouTube / TikTok / Chrome when sharing a link OR tapping the Floating Void Pull orb,
- * without ever opening the full Void Pull app.
+ * Centered floating Quick-Pull Preview Activity!
+ * Opens cleanly centered over any app without getting cut off at the bottom,
+ * and consumes background pre-fetched video metadata from FloatingBubbleService
+ * so the video is already ready to download the instant the user taps the bubble.
  */
 class QuickPullActivity : Activity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var handledClipboard = false
+    private var handledSource = false
+    private var startedDownload = false
     private var targetUrl: String? = null
     private var platformLabel: String = "Media"
 
@@ -55,6 +59,7 @@ class QuickPullActivity : Activity() {
         buildSheetUi()
 
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            handledSource = true
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
             val det = VoidPullEngine.extractSupportedUrl(shared)
             if (det != null) {
@@ -65,13 +70,23 @@ class QuickPullActivity : Activity() {
                 Toast.makeText(this, "No supported video link found.", Toast.LENGTH_SHORT).show()
                 finish()
             }
+            return
+        }
+
+        // If launched from FloatingBubbleService with a pre-fetched URL, bind immediately!
+        val preUrl = intent?.getStringExtra("preloadedUrl")
+        if (!preUrl.isNullOrBlank()) {
+            handledSource = true
+            targetUrl = preUrl
+            platformLabel = intent?.getStringExtra("preloadedPlatform") ?: "Media"
+            loadPreview(preUrl)
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && !handledClipboard && intent?.getBooleanExtra("readClipboard", false) == true) {
-            handledClipboard = true
+        if (hasFocus && !handledSource && intent?.getBooleanExtra("readClipboard", false) == true) {
+            handledSource = true
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
             val det = VoidPullEngine.extractSupportedUrl(clipText)
@@ -89,21 +104,34 @@ class QuickPullActivity : Activity() {
     private fun buildSheetUi() {
         val dp = resources.displayMetrics.density
         val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#99000000"))
+            fitsSystemWindows = true
             setOnClickListener { finish() }
+        }
+
+        val scrollWrapper = ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = (18 * dp).toInt()
-            setPadding(pad, pad, pad, (22 * dp).toInt())
+            setPadding(pad, pad, pad, (20 * dp).toInt())
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#FF101018"))
-                cornerRadii = floatArrayOf(22 * dp, 22 * dp, 22 * dp, 22 * dp, 0f, 0f, 0f, 0f)
-                setStroke((1.5f * dp).toInt(), Color.parseColor("#88FF1A2E"))
+                cornerRadius = 20 * dp
+                setStroke((1.5f * dp).toInt(), Color.parseColor("#99FF1A2E"))
             }
-            setOnClickListener { /* consume */ }
+            elevation = 14f * dp
+            setOnClickListener { /* consume backdrop tap */ }
         }
 
+        // Header Row with Close Button
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val header = TextView(this).apply {
             text = "VOID PULL • QUICK PREVIEW"
             setTextColor(Color.parseColor("#FFFF1A2E"))
@@ -111,10 +139,24 @@ class QuickPullActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.14f
         }
-        card.addView(header)
+        headerRow.addView(
+            header,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#AAFFFFFF"))
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            val p = (6 * dp).toInt()
+            setPadding(p, p, p, p)
+            setOnClickListener { finish() }
+        }
+        headerRow.addView(closeBtn)
+        card.addView(headerRow)
 
         titleTv = TextView(this).apply {
-            text = "Scanning link..."
+            text = "Preparing video..."
             setTextColor(Color.WHITE)
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
@@ -125,7 +167,15 @@ class QuickPullActivity : Activity() {
         loader = ProgressBar(this).apply {
             isIndeterminate = true
         }
-        card.addView(loader)
+        val loaderLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = (10 * dp).toInt()
+            bottomMargin = (14 * dp).toInt()
+        }
+        card.addView(loader, loaderLp)
 
         contentBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -137,6 +187,7 @@ class QuickPullActivity : Activity() {
             setTextColor(Color.parseColor("#99FFFFFF"))
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, (4 * dp).toInt())
         }
         contentBox.addView(renameLabel)
 
@@ -193,38 +244,84 @@ class QuickPullActivity : Activity() {
             }
             setOnClickListener { startBackgroundPull() }
         }
-        val btnLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (46 * dp).toInt()).apply {
+        val btnLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            (46 * dp).toInt()
+        ).apply {
             topMargin = (14 * dp).toInt()
         }
         contentBox.addView(pullBtn, btnLp)
 
         card.addView(contentBox)
-        root.addView(card, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        scrollWrapper.addView(
+            card,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        val modalLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        ).apply {
+            val hMargin = (20 * dp).toInt()
+            val vMargin = (28 * dp).toInt()
+            setMargins(hMargin, vMargin, hMargin, vMargin)
+        }
+
+        root.addView(scrollWrapper, modalLp)
         setContentView(root)
     }
 
     private fun loadPreview(url: String) {
-        scope.launch {
-            val res = VoidPullEngine.fetchInfo(applicationContext, url)
-            withContext(Dispatchers.Main) {
-                loader.visibility = View.GONE
-                contentBox.visibility = View.VISIBLE
-                if (res["ok"] == true) {
-                    val t = (res["title"] as? String) ?: "$platformLabel Media"
-                    thumbnailUrl = (res["thumbnail"] as? String) ?: ""
-                    titleTv.text = t
-                    nameEdit.setText(VoidPullEngine.sanitizeFileName(t))
-                    @Suppress("UNCHECKED_CAST")
-                    videoOpts = (res["videoOptions"] as? List<Map<String, Any>>) ?: emptyList()
-                    @Suppress("UNCHECKED_CAST")
-                    audioOpts = (res["audioOptions"] as? List<Map<String, Any>>) ?: emptyList()
-                } else {
-                    titleTv.text = "$platformLabel Link Ready"
-                    nameEdit.setText(VoidPullEngine.sanitizeFileName("${platformLabel}_${System.currentTimeMillis()}"))
-                }
-                rebuildQualities()
+        // 1. Instant path: already pre-fetched in background by FloatingBubbleService!
+        if (FloatingBubbleService.preloadedUrl == url) {
+            val cached = FloatingBubbleService.preloadedResult
+            if (cached != null) {
+                applyPreviewResult(cached)
+                return
             }
         }
+
+        // 2. Await in-flight background pre-fetch if matching, or fetch fresh
+        scope.launch {
+            val res = try {
+                val inflight = FloatingBubbleService.preloadedDeferred
+                if (FloatingBubbleService.preloadedUrl == url && inflight != null && !inflight.isCancelled) {
+                    inflight.await()
+                } else {
+                    VoidPullEngine.fetchInfo(applicationContext, url)
+                }
+            } catch (_: Throwable) {
+                VoidPullEngine.fetchInfo(applicationContext, url)
+            }
+            withContext(Dispatchers.Main) {
+                applyPreviewResult(res)
+            }
+        }
+    }
+
+    private fun applyPreviewResult(res: Map<String, Any>) {
+        loader.visibility = View.GONE
+        contentBox.visibility = View.VISIBLE
+        if (res["ok"] == true) {
+            val t = (res["title"] as? String) ?: "$platformLabel Media"
+            thumbnailUrl = (res["thumbnail"] as? String) ?: ""
+            titleTv.text = t
+            nameEdit.setText(VoidPullEngine.sanitizeFileName(t))
+            @Suppress("UNCHECKED_CAST")
+            videoOpts = (res["videoOptions"] as? List<Map<String, Any>>) ?: emptyList()
+            @Suppress("UNCHECKED_CAST")
+            audioOpts = (res["audioOptions"] as? List<Map<String, Any>>) ?: emptyList()
+        } else {
+            titleTv.text = "$platformLabel Link Ready"
+            nameEdit.setText(
+                VoidPullEngine.sanitizeFileName("${platformLabel}_${System.currentTimeMillis()}")
+            )
+        }
+        rebuildQualities()
     }
 
     private fun rebuildQualities() {
@@ -261,6 +358,9 @@ class QuickPullActivity : Activity() {
 
     private fun startBackgroundPull() {
         val url = targetUrl ?: return
+        startedDownload = true
+        FloatingBubbleService.notifyUserDownloaded()
+
         val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
         val sub = prefs.getString("flutter.downloadSubfolder", "Void Pull") ?: "Void Pull"
         val name = nameEdit.text.toString().trim().ifEmpty { "VoidPull_${System.currentTimeMillis()}" }
@@ -277,5 +377,13 @@ class QuickPullActivity : Activity() {
         )
         Toast.makeText(this, "Pulling $name in background...", Toast.LENGTH_SHORT).show()
         finish()
+    }
+
+    override fun onDestroy() {
+        if (!startedDownload) {
+            FloatingBubbleService.notifyModalDismissedWithoutDownload()
+        }
+        scope.cancel()
+        super.onDestroy()
     }
 }

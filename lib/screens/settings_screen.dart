@@ -114,16 +114,17 @@ class _SingularitySettingsScreenState extends State<SingularitySettingsScreen> w
             SwitchListTile(
               activeThumbColor: _kRed,
               title: const Text('Floating Quick-Pull Bubble', style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
-              subtitle: const Text('Draggable orb over YouTube/TikTok/Chrome—copy a link & tap orb for instant preview.', style: TextStyle(color: Colors.white54, fontSize: 11.5)),
+              subtitle: const Text('Appears automatically when you copy a video link, pre-loads in background, and auto-hides after 1 min or drag to ✕.', style: TextStyle(color: Colors.white54, fontSize: 11.5)),
               value: s.floatingBubbleEnabled,
               onChanged: (v) async {
+                final messenger = ScaffoldMessenger.of(context);
                 if (v && _perms['overlay'] != true) {
                   await NativeBridge.requestOverlayPerm();
                   return;
                 }
                 final ok = await s.setFloatingBubbleEnabled(v);
-                if (!ok && mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enable "Display over other apps" permission first.')));
+                if (!ok) {
+                  messenger.showSnackBar(const SnackBar(content: Text('Enable "Display over other apps" permission first.')));
                 }
                 await _refreshPermsAndLogs();
               },
@@ -186,8 +187,9 @@ class _SingularitySettingsScreenState extends State<SingularitySettingsScreen> w
                 onPressed: s.engineUpdating
                     ? null
                     : () async {
+                        final messenger = ScaffoldMessenger.of(context);
                         final msg = await s.updateEngineManual();
-                        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                        messenger.showSnackBar(SnackBar(content: Text(msg)));
                         await _refreshPermsAndLogs();
                       },
                 child: s.engineUpdating

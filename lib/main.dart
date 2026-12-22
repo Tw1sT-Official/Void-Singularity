@@ -26,9 +26,6 @@ class _VoidPullAppState extends State<VoidPullApp> {
   void initState() {
     super.initState();
     _state.init();
-    if (widget.showSplash) {
-      NativeBridge.playIntroAudio();
-    }
   }
 
   @override
@@ -71,7 +68,12 @@ class _VoidPullAppState extends State<VoidPullApp> {
         ),
       ),
       home: widget.showSplash
-          ? Tw1sTSplashScreen(logoAssetPath: 'assets/twist_logo.png', nextScreen: home)
+          ? Tw1sTSplashScreen(
+              logoAssetPath: 'assets/twist_logo.png',
+              nextScreen: home,
+              onStartAudio: NativeBridge.playIntroAudio,
+              onStopAudio: NativeBridge.stopIntroAudio,
+            )
           : home,
     );
   }

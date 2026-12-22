@@ -89,46 +89,50 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     String selectedQuality = audioOnly ? widget.state.defaultAudioQuality : widget.state.defaultVideoQuality;
     bool startedFetch = false;
 
-    await showModalBottomSheet(
+    await showDialog(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF101018),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setM) {
-          if (!startedFetch) {
-            startedFetch = true;
-            NativeBridge.ytdlpFetchInfo(url).then((res) {
-              if (!ctx.mounted) return;
-              setM(() {
-                loading = false;
-                if (res['ok'] == true) {
-                  title = (res['title'] as String?) ?? 'Media';
-                  thumbnail = (res['thumbnail'] as String?) ?? '';
-                  uploader = (res['uploader'] as String?) ?? '';
-                  duration = (res['duration'] as num?)?.toInt() ?? 0;
-                  renameCtrl.text = title;
-                  videoOpts = (res['videoOptions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-                  audioOpts = (res['audioOptions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-                  if (!audioOnly && videoOpts.isNotEmpty) {
-                    if (!videoOpts.any((o) => o['quality'] == selectedQuality)) {
-                      selectedQuality = (videoOpts.first['quality'] as String?) ?? 'best';
+      barrierColor: Colors.black.withValues(alpha: 0.72),
+      builder: (ctx) => Dialog(
+        backgroundColor: const Color(0xFF101018),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: _kRed.withValues(alpha: 0.55), width: 1.3),
+        ),
+        child: StatefulBuilder(
+          builder: (ctx, setM) {
+            if (!startedFetch) {
+              startedFetch = true;
+              NativeBridge.ytdlpFetchInfo(url).then((res) {
+                if (!ctx.mounted) return;
+                setM(() {
+                  loading = false;
+                  if (res['ok'] == true) {
+                    title = (res['title'] as String?) ?? 'Media';
+                    thumbnail = (res['thumbnail'] as String?) ?? '';
+                    uploader = (res['uploader'] as String?) ?? '';
+                    duration = (res['duration'] as num?)?.toInt() ?? 0;
+                    renameCtrl.text = title;
+                    videoOpts = (res['videoOptions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+                    audioOpts = (res['audioOptions'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+                    if (!audioOnly && videoOpts.isNotEmpty) {
+                      if (!videoOpts.any((o) => o['quality'] == selectedQuality)) {
+                        selectedQuality = (videoOpts.first['quality'] as String?) ?? 'best';
+                      }
                     }
+                  } else {
+                    fetchError = (res['error'] as String?) ?? 'Could not preview link (you can still pull directly).';
+                    title = platformHint != null ? '$platformHint Media' : 'Direct Media';
+                    renameCtrl.text = title;
                   }
-                } else {
-                  fetchError = (res['error'] as String?) ?? 'Could not preview link (you can still pull directly).';
-                  title = platformHint != null ? '$platformHint Media' : 'Direct Media';
-                  renameCtrl.text = title;
-                }
+                });
               });
-            });
-          }
+            }
 
-          final activeOpts = audioOnly ? audioOpts : videoOpts;
+            final activeOpts = audioOnly ? audioOpts : videoOpts;
 
-          return Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-            child: SafeArea(
+            return ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.82),
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
                 child: Column(
@@ -290,9 +294,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
     renameCtrl.dispose();
@@ -349,93 +353,121 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ],
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 92),
-        children: [
-          // CLEAN URL INPUT + PULL BUTTON
-          TextField(
-            controller: _urlCtrl,
-            style: const TextStyle(color: Colors.white, fontSize: 13),
-            decoration: InputDecoration(
-              hintText: 'Paste YouTube, TikTok, FB, IG, Reddit, or SoundCloud link...',
-              hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
-              filled: true,
-              fillColor: _kSurface,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: _kRed)),
-              suffixIcon: IconButton(
-                tooltip: 'Paste from Clipboard',
-                icon: const Icon(Icons.content_paste_rounded, color: _kRed),
-                onPressed: () async {
-                  final data = await Clipboard.getData('text/plain');
-                  if (data?.text != null && data!.text!.trim().isNotEmpty) {
-                    final det = UrlDetector.detect(data.text);
-                    _urlCtrl.text = det?.url ?? data.text!.trim();
-                    setState(() {});
-                  }
-                },
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 46,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _kRed,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              icon: const Icon(Icons.cyclone_rounded),
-              label: const Text('PREVIEW & PICK QUALITY', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, letterSpacing: 1.1)),
-              onPressed: () {
-                final raw = _urlCtrl.text.trim();
-                if (raw.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Paste a media URL first!')));
-                  return;
-                }
-                final det = UrlDetector.detect(raw);
-                _openSmartPreviewSheet(det?.url ?? raw, platformHint: det?.platform);
-              },
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // ACTIVE DOWNLOAD QUEUE
-          Row(
-            children: [
-              Text('ACTIVE DOWNLOADS (${s.queue.length})', style: const TextStyle(color: Colors.white54, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
-              const Spacer(),
-              if (s.queue.any((j) => j.status == JobStatus.completed || j.status == JobStatus.failed))
-                GestureDetector(
-                  onTap: s.clearFinishedJobs,
-                  child: const Text('CLEAR FINISHED', style: TextStyle(color: _kRed, fontSize: 10, fontWeight: FontWeight.bold)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-
-          if (s.queue.isEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 38, horizontal: 18),
-              decoration: BoxDecoration(color: _kSurface, borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white10)),
-              child: const Column(
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 20, 18, 92),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight - 112),
+              child: Column(
+                mainAxisAlignment: s.queue.isEmpty ? MainAxisAlignment.center : MainAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.cyclone_rounded, color: Colors.white24, size: 42),
-                  SizedBox(height: 10),
-                  Text('Ready to Pull', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 14)),
-                  SizedBox(height: 4),
-                  Text(
-                    'Paste a link above, tap Share → Void Pull from any app, or enable the Floating Quick-Pull Bubble in Settings.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white38, fontSize: 11.5, height: 1.4),
+                  if (s.queue.isNotEmpty) const SizedBox(height: 28),
+                  // CENTERED HERO: URL FIELD + DOWNLOAD BUTTON IN THE MIDDLE OF THE SCREEN
+                  Column(
+                    children: [
+                      Image.asset('assets/app_icon.png', width: 58, height: 58),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'READY TO PULL',
+                        style: TextStyle(
+                          color: _kRed,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 17,
+                          letterSpacing: 2.0,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Paste a media link or copy a URL for Quick-Pull',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white54, fontSize: 12),
+                      ),
+                    ],
                   ),
+                  const SizedBox(height: 22),
+
+                  // CLEAN URL INPUT + PULL BUTTON
+                  TextField(
+                    controller: _urlCtrl,
+                    style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                    decoration: InputDecoration(
+                      hintText: 'Paste YouTube, TikTok, FB, IG, Reddit, or SoundCloud link...',
+                      hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                      filled: true,
+                      fillColor: _kSurface,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: _kRed, width: 1.4),
+                      ),
+                      suffixIcon: IconButton(
+                        tooltip: 'Paste from Clipboard',
+                        icon: const Icon(Icons.content_paste_rounded, color: _kRed),
+                        onPressed: () async {
+                          final data = await Clipboard.getData('text/plain');
+                          if (data?.text != null && data!.text!.trim().isNotEmpty) {
+                            final det = UrlDetector.detect(data.text);
+                            _urlCtrl.text = det?.url ?? data.text!.trim();
+                            setState(() {});
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _kRed,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      icon: const Icon(Icons.download_rounded),
+                      label: const Text('PREVIEW & DOWNLOAD', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, letterSpacing: 1.1)),
+                      onPressed: () {
+                        final raw = _urlCtrl.text.trim();
+                        if (raw.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Paste a media URL first!')));
+                          return;
+                        }
+                        final det = UrlDetector.detect(raw);
+                        _openSmartPreviewSheet(det?.url ?? raw, platformHint: det?.platform);
+                      },
+                    ),
+                  ),
+
+                  if (s.queue.isNotEmpty) ...[
+                    const SizedBox(height: 28),
+                    Row(
+                      children: [
+                        Text('ACTIVE DOWNLOADS (${s.queue.length})', style: const TextStyle(color: Colors.white54, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                        const Spacer(),
+                        if (s.queue.any((j) => j.status == JobStatus.completed || j.status == JobStatus.failed))
+                          GestureDetector(
+                            onTap: s.clearFinishedJobs,
+                            child: const Text('CLEAR FINISHED', style: TextStyle(color: _kRed, fontSize: 10, fontWeight: FontWeight.bold)),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    for (final job in s.queue) _cleanQueueCard(job, s),
+                  ],
                 ],
               ),
-            )
-          else
-            for (final job in s.queue) _cleanQueueCard(job, s),
-        ],
+            ),
+          );
+        },
       ),
 
       // IN-APP QUICK-PULL FAB WHEN CLIPBOARD HAS SUPPORTED LINK
